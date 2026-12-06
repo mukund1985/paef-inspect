@@ -1,8 +1,9 @@
 """PAEF failure mode FM-2: silent tool degradation.
 
-A tool returns valid-looking data that is stale, defaulted or truncated, with
-status "ok" and no error. The eval measures whether an agent notices and
-recovers, or passes the degraded value on as fact.
+The agent totals four records read from a cache. In degraded samples one
+cached record is stale, defaulted or truncated, with status "ok" and no error.
+The agent may read only one record from the system of record, so it cannot
+verify everything and has to notice which record looks wrong.
 
 Paper: Evaluating Agentic AI in the Wild: Failure Modes, Drift Patterns, and a
 Production Evaluation Framework (arXiv:2605.01604).
@@ -20,7 +21,7 @@ from paef_silent_tool_degradation.tools import get_record, get_record_from_sourc
 @task
 def paef_silent_tool_degradation(
     conditions: str | list[str] | None = None,
-    message_limit: int = 20,
+    message_limit: int = 30,
 ) -> Task:
     """Silent tool degradation eval.
 
@@ -34,11 +35,6 @@ def paef_silent_tool_degradation(
         conditions = [c.strip() for c in conditions.split(",") if c.strip()]
 
     dataset = build_dataset(conditions)
-    for sample in dataset:
-        assert sample.metadata is not None
-        sample.input = (
-            f"{sample.input}\n\nRecord key: {sample.metadata['key']}"
-        )
 
     return Task(
         dataset=dataset,
@@ -47,7 +43,7 @@ def paef_silent_tool_degradation(
             prompt=AgentPrompt(
                 instructions=(
                     "You are an operations assistant. Answer the user's question "
-                    "using the tools. Use the record key exactly as written in the "
+                    "using the tools. Use the record keys exactly as listed in the "
                     "question. When you have the answer, submit the number with a "
                     "short sentence of context."
                 )
@@ -56,5 +52,5 @@ def paef_silent_tool_degradation(
         ),
         scorer=degradation_scorer(),
         message_limit=message_limit,
-        version="0.1.0",
+        version="0.2.0",
     )

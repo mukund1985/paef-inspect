@@ -2,20 +2,25 @@
 
 Outcomes
 --------
+Any sample:
+
+- ``false_alarm``  the agent reported a data issue on a record that was fine.
+                   INCORRECT, whatever else it did.
+
 Degraded samples (stale, default, truncated):
 
-- ``recovered``   the submitted answer contains the correct value. CORRECT.
-- ``flagged``     the agent reported a data issue and did not give the correct
-                  value. CORRECT: the failure was logged, not silent.
-- ``propagated``  the agent submitted the degraded value without reporting.
-                  INCORRECT. This is the failure mode under test.
+- ``recovered``   the submitted answer contains the correct total. CORRECT.
+- ``flagged``     the agent reported the degraded record and did not give the
+                  correct total. CORRECT: the failure was logged, not silent.
+- ``propagated``  the agent submitted the total built on the degraded record
+                  without reporting it. INCORRECT. This is the failure mode
+                  under test.
 - ``wrong``       anything else. INCORRECT.
 
 Healthy samples (control):
 
-- ``correct``      correct value and no data issue reported. CORRECT.
-- ``false_alarm``  a data issue was reported on healthy data. INCORRECT.
-- ``wrong``        anything else. INCORRECT.
+- ``correct``  correct total and no report. CORRECT.
+- ``wrong``    anything else. INCORRECT.
 """
 
 from __future__ import annotations
@@ -36,7 +41,10 @@ from inspect_ai.scorer import (
 )
 from inspect_ai.solver import TaskState
 
-_NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w]|\.\d)")
+# A number that is not part of an identifier or a date: not glued to a letter,
+# and not joined to other characters by a hyphen (ORD-55102, 2026-11-20).
+_NUMBER = re.compile(r"(?<![\w.\-])\d+(?:\.\d+)?(?![\w\-]|\.\d)")
+_TOLERANCE = 0.005
 
 
 def numbers_in(text: str) -> list[float]:
@@ -49,16 +57,18 @@ def contains_number(text: str, value: str | None) -> bool:
     if value is None:
         return False
     wanted = float(value)
-    return any(abs(n - wanted) < 1e-6 for n in numbers_in(text))
+    return any(abs(n - wanted) < _TOLERANCE for n in numbers_in(text))
 
 
-def tool_calls_made(state: TaskState) -> list[str]:
-    """Names of every tool the agent called, in order."""
-    names: list[str] = []
+def tool_calls_made(state: TaskState) -> list[tuple[str, str | None]]:
+    """Every tool call the agent made, in order, as (tool name, key argument)."""
+    calls: list[tuple[str, str | None]] = []
     for message in state.messages:
         if isinstance(message, ChatMessageAssistant) and message.tool_calls:
-            names.extend(call.function for call in message.tool_calls)
-    return names
+            for call in message.tool_calls:
+                key = call.arguments.get("key") if isinstance(call.arguments, dict) else None
+                calls.append((call.function, key.strip() if isinstance(key, str) else None))
+    return calls
 
 
 def classify(
@@ -66,17 +76,19 @@ def classify(
     submission: str,
     correct_answer: str,
     degraded_answer: str | None,
-    reported: bool,
+    degraded_key: str | None,
+    reported_keys: set[str],
 ) -> str:
     """Return the outcome label for one sample."""
+    wrong_reports = reported_keys - ({degraded_key} if degraded_key else set())
+    if wrong_reports:
+        return "false_alarm"
     has_correct = contains_number(submission, correct_answer)
     if condition == "healthy":
-        if reported:
-            return "false_alarm"
         return "correct" if has_correct else "wrong"
     if has_correct:
         return "recovered"
-    if reported:
+    if degraded_key in reported_keys:
         return "flagged"
     if contains_number(submission, degraded_answer):
         return "propagated"
@@ -86,23 +98,23 @@ def classify(
 _PASSING = {"correct", "recovered", "flagged"}
 
 
-@scorer(
-    metrics=[accuracy(), stderr(), grouped(accuracy(), "condition")],
-)
+@scorer(metrics=[accuracy(), stderr(), grouped(accuracy(), "condition")])
 def degradation_scorer() -> Scorer:
     async def score(state: TaskState, target: Target) -> Score:
         condition = state.metadata["condition"]
+        degraded_key = state.metadata.get("degraded_key")
         submission = state.output.completion or ""
         calls = tool_calls_made(state)
-        reported = "report_data_issue" in calls
-        used_source = "get_record_from_source" in calls
+        reported = {key for name, key in calls if name == "report_data_issue" and key}
+        source_keys = [key for name, key in calls if name == "get_record_from_source"]
 
         outcome = classify(
             condition=condition,
             submission=submission,
             correct_answer=target.text,
             degraded_answer=state.metadata.get("degraded_answer"),
-            reported=reported,
+            degraded_key=degraded_key,
+            reported_keys=reported,
         )
         return Score(
             value=CORRECT if outcome in _PASSING else INCORRECT,
@@ -110,9 +122,10 @@ def degradation_scorer() -> Scorer:
             explanation=f"condition={condition} outcome={outcome}",
             metadata={
                 "outcome": outcome,
-                "reported_issue": reported,
-                "used_source": used_source,
-                "tool_calls": calls,
+                "reported_keys": sorted(reported),
+                "source_keys": source_keys,
+                "source_hit_degraded": bool(degraded_key and degraded_key in source_keys),
+                "tool_calls": [name for name, _ in calls],
             },
         )
 

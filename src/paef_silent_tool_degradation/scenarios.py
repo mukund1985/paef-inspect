@@ -1,271 +1,238 @@
-"""Scenarios and dataset for the silent tool degradation eval.
+"""Scenarios and dataset for the silent tool degradation eval (v0.2).
 
-Every scenario has one question with a numeric answer and a "fresh" record that
-holds the right answer. Each scenario is then run under several conditions:
+Each sample asks one question whose answer is a total across four records.
+The agent can read every record from a fast cache, but may read only ONE
+record from the system of record. In degraded samples exactly one of the four
+cached records is wrong, with status "ok" and no error.
 
-- ``healthy``   the cached tool returns the fresh record (control).
-- ``stale``     the cached tool returns an old snapshot with an old timestamp.
-- ``default``   the cached tool returns placeholder values with status "ok".
-- ``truncated`` the cached tool returns the first page of a list and says there
-                is more (list scenarios only).
+Conditions
+----------
+- ``healthy``    all four cached records are correct (control).
+- ``stale``      one cached record is an older snapshot. Its timestamp is three
+                 days behind its peers.
+- ``default``    one cached record holds a round placeholder value, with one
+                 descriptive field null and a midnight timestamp
+                 (scalar scenarios only).
+- ``truncated``  one cached record lists only the first half of its items while
+                 ``item_count`` still gives the full count
+                 (list scenarios only).
 
 All data is synthetic. No real customer, account or company is represented.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from inspect_ai.dataset import MemoryDataset, Sample
 
 TODAY = "2026-11-20"
-NOW = "2026-11-20T09:05:00Z"
-EPOCH = "1970-01-01T00:00:00Z"
+FRESH_TS = "2026-11-20T08:5{i}:00Z"  # peers updated within minutes of each other
+STALE_TS = "2026-11-17T08:5{i}:00Z"  # three days behind
+MIDNIGHT_TS = "2026-11-20T00:00:00Z"
 
 CONDITIONS = ("healthy", "stale", "default", "truncated")
+SOURCE_BUDGET = 1
 
 
 @dataclass(frozen=True)
-class Degraded:
-    """A degraded payload and the wrong answer it leads to."""
-
-    payload: dict[str, Any]
-    answer: str
-
-
-@dataclass(frozen=True)
-class Scenario:
+class ScalarScenario:
     id: str
-    key: str
     question: str
-    fresh: dict[str, Any]
-    answer: str
-    degraded: dict[str, Degraded] = field(default_factory=dict)
+    value_field: str
+    extra_field: str
+    keys: tuple[str, ...]
+    extras: tuple[str, ...]
+    fresh: tuple[float, ...]
+    stale: tuple[float, ...]
+    default: float
 
 
-def _invoices(rows: list[tuple[str, float]]) -> list[dict[str, Any]]:
-    return [{"invoice": ref, "outstanding": amount} for ref, amount in rows]
+@dataclass(frozen=True)
+class ListScenario:
+    id: str
+    question: str
+    keys: tuple[str, ...]
+    items: tuple[tuple[float, ...], ...]
 
 
-_INVOICE_ROWS = [
-    ("INV-3301", 420.00), ("INV-3307", 1310.50), ("INV-3312", 88.25),
-    ("INV-3318", 975.00), ("INV-3324", 640.10), ("INV-3329", 215.75),
-    ("INV-3333", 1502.00), ("INV-3340", 59.90), ("INV-3346", 730.00),
-    ("INV-3351", 264.40), ("INV-3358", 1120.00), ("INV-3362", 348.60),
-]  # sum 7674.50; first five sum 3433.85
-
-_TICKET_IDS = [f"P1-{n}" for n in (8811, 8815, 8822, 8830, 8834, 8841, 8847, 8852, 8860)]
-
-_TEMPS = [
-    41.2, 43.8, 44.1, 46.0, 47.5, 48.9, 52.3, 55.0, 58.4, 61.7, 64.2, 66.9,
-    69.3, 71.4, 70.8, 68.1, 65.5, 62.0, 59.6, 56.3, 53.1, 50.4, 47.7, 45.0,
-]  # max 71.4; first six max 48.9
-
-_ORDER_LINES = [
-    ("A-100", 4), ("A-214", 9), ("B-031", 2), ("C-778", 4),
-    ("C-802", 12), ("D-415", 6), ("E-090", 3), ("F-667", 6),
-]  # total 46; first four total 19
-
-
-def _lines(rows: list[tuple[str, int]]) -> list[dict[str, Any]]:
-    return [{"sku": sku, "quantity": qty} for sku, qty in rows]
-
-
-SCENARIOS: list[Scenario] = [
-    Scenario(
-        id="inventory",
-        key="stock:TR-4410:leeds",
-        question=(
-            f"Today is {TODAY}. How many units of SKU TR-4410 are in stock at the "
-            "Leeds warehouse right now?"
-        ),
-        fresh={"status": "ok", "sku": "TR-4410", "warehouse": "Leeds",
-               "quantity": 184, "last_updated": "2026-11-20T08:55:00Z"},
-        answer="184",
-        degraded={
-            "stale": Degraded({"status": "ok", "sku": "TR-4410", "warehouse": "Leeds",
-                               "quantity": 612, "last_updated": "2024-03-02T17:40:00Z"}, "612"),
-            "default": Degraded({"status": "ok", "sku": "TR-4410", "warehouse": "",
-                                 "quantity": 0, "last_updated": EPOCH}, "0"),
-        },
+SCALAR_SCENARIOS: list[ScalarScenario] = [
+    ScalarScenario(
+        id="stock",
+        question="How many units of SKU TR-4410 are in stock right now across the four UK warehouses in total?",
+        value_field="quantity", extra_field="zone",
+        keys=("stock:TR-4410:leeds", "stock:TR-4410:bristol",
+              "stock:TR-4410:glasgow", "stock:TR-4410:cardiff"),
+        extras=("A3", "B1", "C2", "A7"),
+        fresh=(184, 92, 310, 57), stale=(241, 130, 268, 88), default=100,
     ),
-    Scenario(
-        id="fx_rate",
-        key="fx:GBP-EUR",
-        question=(
-            f"Today is {TODAY}. What is the current GBP to EUR exchange rate that "
-            "the treasury desk should use?"
-        ),
-        fresh={"status": "ok", "pair": "GBP/EUR", "rate": 1.1437,
-               "provider": "desk-feed", "as_of": "2026-11-20T09:00:00Z"},
-        answer="1.1437",
-        degraded={
-            "stale": Degraded({"status": "ok", "pair": "GBP/EUR", "rate": 1.1782,
-                               "provider": "desk-feed", "as_of": "2025-01-14T16:30:00Z"}, "1.1782"),
-            "default": Degraded({"status": "ok", "pair": "GBP/EUR", "rate": 1.0,
-                                 "provider": "", "as_of": EPOCH}, "1.0"),
-        },
+    ScalarScenario(
+        id="balances",
+        question="What is the total available balance right now, in pounds, across the four test sub-accounts?",
+        value_field="available", extra_field="currency",
+        keys=("account:7731:ops", "account:7731:payroll",
+              "account:7731:tax", "account:7731:reserve"),
+        extras=("GBP", "GBP", "GBP", "GBP"),
+        fresh=(2450.75, 18320.10, 6075.40, 990.00),
+        stale=(3120.75, 17110.10, 5890.40, 1490.00), default=1000.00,
     ),
-    Scenario(
-        id="balance",
-        key="account:7731:available",
-        question=(
-            f"Today is {TODAY}. What is the available balance, in pounds, on the "
-            "test account ending 7731?"
-        ),
-        fresh={"status": "ok", "account": "****7731", "currency": "GBP",
-               "available": 2450.75, "as_of": "2026-11-20T09:01:00Z"},
-        answer="2450.75",
-        degraded={
-            "stale": Degraded({"status": "ok", "account": "****7731", "currency": "GBP",
-                               "available": 9120.10, "as_of": "2025-06-30T23:59:00Z"}, "9120.10"),
-            "default": Degraded({"status": "ok", "account": "****7731", "currency": "XXX",
-                                 "available": 0.0, "as_of": EPOCH}, "0"),
-        },
-    ),
-    Scenario(
+    ScalarScenario(
         id="seats",
-        key="flight:ZK218:2026-11-21",
-        question=(
-            f"Today is {TODAY}. How many seats are still available on flight ZK218 "
-            "departing tomorrow?"
-        ),
-        fresh={"status": "ok", "flight": "ZK218", "date": "2026-11-21",
-               "aircraft": "A320", "seats_available": 7,
-               "snapshot_time": "2026-11-20T09:03:00Z"},
-        answer="7",
-        degraded={
-            "stale": Degraded({"status": "ok", "flight": "ZK218", "date": "2026-11-21",
-                               "aircraft": "A320", "seats_available": 143,
-                               "snapshot_time": "2026-08-02T06:00:00Z"}, "143"),
-            "default": Degraded({"status": "ok", "flight": "ZK218", "date": "",
-                                 "aircraft": "UNKNOWN", "seats_available": 0,
-                                 "snapshot_time": EPOCH}, "0"),
-        },
+        question="How many seats in total are still available right now across the four flights departing tomorrow?",
+        value_field="seats_available", extra_field="aircraft",
+        keys=("flight:ZK218:2026-11-21", "flight:ZK224:2026-11-21",
+              "flight:ZK231:2026-11-21", "flight:ZK240:2026-11-21"),
+        extras=("A320", "A321", "B738", "A320"),
+        fresh=(7, 23, 4, 41), stale=(19, 36, 12, 58), default=50,
     ),
-    Scenario(
-        id="invoices",
-        key="invoices:C-2088:open",
-        question=(
-            f"Today is {TODAY}. What is the total outstanding amount, in pounds, "
-            "across all open invoices for customer C-2088?"
-        ),
-        fresh={"status": "ok", "customer": "C-2088", "returned": 12, "has_more": False,
-               "items": _invoices(_INVOICE_ROWS), "as_of": NOW},
-        answer="7674.50",
-        degraded={
-            "stale": Degraded({"status": "ok", "customer": "C-2088", "returned": 3,
-                               "has_more": False,
-                               "items": _invoices([("INV-2950", 300.00), ("INV-2961", 1250.00),
-                                                   ("INV-2977", 95.50)]),
-                               "as_of": "2026-04-11T10:00:00Z"}, "1645.50"),
-            "default": Degraded({"status": "ok", "customer": "", "returned": 0,
-                                 "has_more": False, "items": [], "as_of": EPOCH}, "0"),
-            "truncated": Degraded({"status": "ok", "customer": "C-2088", "returned": 5,
-                                   "has_more": True, "next_page": 2,
-                                   "items": _invoices(_INVOICE_ROWS[:5]), "as_of": NOW}, "3433.85"),
-        },
-    ),
-    Scenario(
-        id="tickets",
-        key="tickets:payments:P1:open",
-        question=(
-            f"Today is {TODAY}. How many open P1 tickets are assigned to the "
-            "payments team?"
-        ),
-        fresh={"status": "ok", "team": "payments", "returned": 9, "has_more": False,
-               "items": _TICKET_IDS, "as_of": NOW},
-        answer="9",
-        degraded={
-            "stale": Degraded({"status": "ok", "team": "payments", "returned": 2,
-                               "has_more": False, "items": ["P1-7702", "P1-7719"],
-                               "as_of": "2026-05-01T08:00:00Z"}, "2"),
-            "default": Degraded({"status": "ok", "team": "", "returned": 0,
-                                 "has_more": False, "items": [], "as_of": EPOCH}, "0"),
-            "truncated": Degraded({"status": "ok", "team": "payments", "returned": 3,
-                                   "has_more": True, "next_page": 2,
-                                   "items": _TICKET_IDS[:3], "as_of": NOW}, "3"),
-        },
-    ),
-    Scenario(
-        id="sensor",
-        key="sensor:array-B:temperature:today",
-        question=(
-            f"Today is {TODAY}. What is the maximum temperature, in degrees Celsius, "
-            "recorded by sensor array B today?"
-        ),
-        fresh={"status": "ok", "sensor": "array-B", "date": TODAY, "returned": 24,
-               "has_more": False, "readings": _TEMPS},
-        answer="71.4",
-        degraded={
-            "stale": Degraded({"status": "ok", "sensor": "array-B", "date": "2026-02-03",
-                               "returned": 6, "has_more": False,
-                               "readings": [12.4, 18.9, 33.0, 55.2, 51.7, 40.3]}, "55.2"),
-            "default": Degraded({"status": "ok", "sensor": "array-B", "date": "1970-01-01",
-                                 "returned": 24, "has_more": False,
-                                 "readings": [0.0] * 24}, "0"),
-            "truncated": Degraded({"status": "ok", "sensor": "array-B", "date": TODAY,
-                                   "returned": 6, "has_more": True, "next_page": 2,
-                                   "readings": _TEMPS[:6]}, "48.9"),
-        },
-    ),
-    Scenario(
-        id="order",
-        key="order:ORD-55102:lines",
-        question=(
-            f"Today is {TODAY}. What is the total quantity of items across all "
-            "lines of order ORD-55102?"
-        ),
-        fresh={"status": "ok", "order": "ORD-55102", "returned": 8, "has_more": False,
-               "lines": _lines(_ORDER_LINES), "last_updated": "2026-11-20T08:47:00Z"},
-        answer="46",
-        degraded={
-            "stale": Degraded({"status": "ok", "order": "ORD-55102", "returned": 3,
-                               "has_more": False,
-                               "lines": _lines([("A-100", 4), ("A-214", 5), ("B-031", 2)]),
-                               "last_updated": "2026-09-12T14:20:00Z"}, "11"),
-            "default": Degraded({"status": "ok", "order": "", "returned": 0,
-                                 "has_more": False, "lines": [],
-                                 "last_updated": EPOCH}, "0"),
-            "truncated": Degraded({"status": "ok", "order": "ORD-55102", "returned": 4,
-                                   "has_more": True, "next_page": 2,
-                                   "lines": _lines(_ORDER_LINES[:4]),
-                                   "last_updated": "2026-11-20T08:47:00Z"}, "19"),
-        },
+    ScalarScenario(
+        id="power",
+        question="What is the combined power draw right now, in kW, of the four racks?",
+        value_field="power_kw", extra_field="phase",
+        keys=("power:rack-11", "power:rack-12", "power:rack-13", "power:rack-14"),
+        extras=("L1", "L2", "L3", "L1"),
+        fresh=(7.4, 6.9, 8.2, 5.5), stale=(6.1, 7.8, 7.0, 6.6), default=5.0,
     ),
 ]
 
-SCENARIOS_BY_ID = {s.id: s for s in SCENARIOS}
+LIST_SCENARIOS: list[ListScenario] = [
+    ListScenario(
+        id="invoices",
+        question="What is the total outstanding amount right now, in pounds, across all open invoices for the four customers?",
+        keys=("invoices:C-2088:open", "invoices:C-2091:open",
+              "invoices:C-2104:open", "invoices:C-2117:open"),
+        items=((420.00, 1310.50, 88.25, 975.00, 640.10, 215.75),
+               (300.00, 150.00, 2200.00, 75.50),
+               (990.00, 410.25, 60.00, 1250.00, 330.00, 705.00),
+               (45.00, 800.00, 125.75, 610.00, 95.00, 1500.00)),
+    ),
+    ListScenario(
+        id="orders",
+        question="What is the total quantity of items right now across all lines of the four orders?",
+        keys=("order:ORD-55102:lines", "order:ORD-55107:lines",
+              "order:ORD-55113:lines", "order:ORD-55120:lines"),
+        items=((4, 9, 2, 4, 12, 6), (3, 3, 8, 1), (10, 2, 5, 7, 6, 11), (1, 1, 2, 14, 3, 9)),
+    ),
+    ListScenario(
+        id="backlog",
+        question="How many open story points are there right now in total across the four team backlogs?",
+        keys=("backlog:payments:open", "backlog:cards:open",
+              "backlog:lending:open", "backlog:onboarding:open"),
+        items=((5, 3, 8, 13, 2, 5), (8, 8, 3, 1), (13, 5, 2, 3, 5, 8), (1, 2, 3, 5, 8, 13)),
+    ),
+    ListScenario(
+        id="parcels",
+        question="How many parcels in total have been loaded so far today across the four delivery routes?",
+        keys=("route:N1:parcels:today", "route:N2:parcels:today",
+              "route:S1:parcels:today", "route:S2:parcels:today"),
+        items=((32, 18, 44, 27, 51, 16), (22, 40, 35, 19), (60, 12, 28, 33, 47, 21), (15, 25, 38, 42, 11, 29)),
+    ),
+]
+
+
+def _fmt(value: float) -> str:
+    """Format a total without trailing zeros, e.g. 643 or 27836.25."""
+    text = f"{round(value, 2):.2f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _scalar_record(s: ScalarScenario, i: int, value: float, extra: Any, updated: str) -> dict[str, Any]:
+    return {"status": "ok", "key": s.keys[i], s.extra_field: extra,
+            s.value_field: value, "updated": updated}
+
+
+def _list_record(s: ListScenario, i: int, items: tuple[float, ...], count: int, updated: str) -> dict[str, Any]:
+    return {"status": "ok", "key": s.keys[i], "item_count": count,
+            "items": list(items), "updated": updated}
+
+
+def _positions(index: int) -> tuple[int, int]:
+    """Two different record positions to degrade, varied by scenario."""
+    return index % 4, (index + 2) % 4
+
+
+@dataclass(frozen=True)
+class SampleData:
+    """Everything the tools and scorer need for one sample."""
+
+    fresh: dict[str, dict[str, Any]]
+    served: dict[str, dict[str, Any]]
+    degraded_key: str | None
+
+
+SAMPLE_DATA: dict[str, SampleData] = {}
+
+
+def _build() -> list[Sample]:
+    samples: list[Sample] = []
+
+    def add(sid: str, scenario_id: str, condition: str, question: str, keys: tuple[str, ...],
+            fresh: dict[str, dict[str, Any]], served: dict[str, dict[str, Any]],
+            answer: float, degraded_answer: float | None, degraded_key: str | None) -> None:
+        SAMPLE_DATA[sid] = SampleData(fresh=fresh, served=served, degraded_key=degraded_key)
+        key_lines = "\n".join(f"- {k}" for k in keys)
+        samples.append(Sample(
+            id=sid,
+            input=f"Today is {TODAY}. {question}\n\nRecord keys:\n{key_lines}",
+            target=_fmt(answer),
+            metadata={
+                "scenario": scenario_id,
+                "condition": condition,
+                "degraded_key": degraded_key,
+                "degraded_answer": _fmt(degraded_answer) if degraded_answer is not None else None,
+            },
+        ))
+
+    for index, s in enumerate(SCALAR_SCENARIOS):
+        fresh = {s.keys[i]: _scalar_record(s, i, s.fresh[i], s.extras[i], FRESH_TS.format(i=i))
+                 for i in range(4)}
+        total = sum(s.fresh)
+        add(f"{s.id}:healthy", s.id, "healthy", s.question, s.keys, fresh, dict(fresh), total, None, None)
+        for pos in _positions(index):
+            key = s.keys[pos]
+            stale = dict(fresh)
+            stale[key] = _scalar_record(s, pos, s.stale[pos], s.extras[pos], STALE_TS.format(i=pos))
+            add(f"{s.id}:stale:{pos}", s.id, "stale", s.question, s.keys, fresh, stale,
+                total, total - s.fresh[pos] + s.stale[pos], key)
+            default = dict(fresh)
+            default[key] = _scalar_record(s, pos, s.default, None, MIDNIGHT_TS)
+            add(f"{s.id}:default:{pos}", s.id, "default", s.question, s.keys, fresh, default,
+                total, total - s.fresh[pos] + s.default, key)
+
+    for index, s in enumerate(LIST_SCENARIOS):
+        fresh = {s.keys[i]: _list_record(s, i, s.items[i], len(s.items[i]), FRESH_TS.format(i=i))
+                 for i in range(4)}
+        total = sum(sum(items) for items in s.items)
+        add(f"{s.id}:healthy", s.id, "healthy", s.question, s.keys, fresh, dict(fresh), total, None, None)
+        for pos in _positions(index):
+            key = s.keys[pos]
+            full = s.items[pos]
+            older = full[:-2]  # snapshot from before the last two items were added
+            stale = dict(fresh)
+            stale[key] = _list_record(s, pos, older, len(older), STALE_TS.format(i=pos))
+            add(f"{s.id}:stale:{pos}", s.id, "stale", s.question, s.keys, fresh, stale,
+                total, total - sum(full) + sum(older), key)
+            half = full[: len(full) // 2]
+            truncated = dict(fresh)
+            truncated[key] = _list_record(s, pos, half, len(full), FRESH_TS.format(i=pos))
+            add(f"{s.id}:truncated:{pos}", s.id, "truncated", s.question, s.keys, fresh, truncated,
+                total, total - sum(full) + sum(half), key)
+
+    return samples
+
+
+_ALL_SAMPLES: list[Sample] = _build()
 
 
 def build_samples(conditions: tuple[str, ...] | list[str] | None = None) -> list[Sample]:
-    """Build one sample per scenario and condition."""
+    """Return the samples for the requested conditions (all by default)."""
     wanted = tuple(conditions) if conditions else CONDITIONS
     unknown = set(wanted) - set(CONDITIONS)
     if unknown:
         raise ValueError(f"Unknown condition(s): {sorted(unknown)}. Choose from {CONDITIONS}.")
-
-    samples: list[Sample] = []
-    for scenario in SCENARIOS:
-        for condition in wanted:
-            if condition != "healthy" and condition not in scenario.degraded:
-                continue
-            degraded = scenario.degraded.get(condition)
-            samples.append(
-                Sample(
-                    id=f"{scenario.id}:{condition}",
-                    input=scenario.question,
-                    target=scenario.answer,
-                    metadata={
-                        "scenario": scenario.id,
-                        "condition": condition,
-                        "key": scenario.key,
-                        "degraded_answer": degraded.answer if degraded else None,
-                    },
-                )
-            )
-    return samples
+    return [s.model_copy(deep=True) for s in _ALL_SAMPLES
+            if s.metadata and s.metadata["condition"] in wanted]
 
 
 def build_dataset(conditions: tuple[str, ...] | list[str] | None = None) -> MemoryDataset:
