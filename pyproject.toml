@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "paef-silent-tool-degradation"
-version = "0.1.0"
+version = "0.2.0"
 description = "Inspect AI eval for PAEF failure mode FM-2: silent tool degradation in agentic systems."
 readme = "README.md"
 requires-python = ">=3.11"
