@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paef-silent-tool-degradation"
+version = "0.1.0"
+description = "Inspect AI eval for PAEF failure mode FM-2: silent tool degradation in agentic systems."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Mukund Pandey" }]
+dependencies = ["inspect_ai>=0.3.295"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paef_silent_tool_degradation"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
