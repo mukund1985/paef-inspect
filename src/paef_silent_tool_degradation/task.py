@@ -13,9 +13,9 @@ from __future__ import annotations
 from inspect_ai import Task, task
 from inspect_ai.agent import AgentPrompt, react
 
-from .scenarios import build_dataset
-from .scorer import degradation_scorer
-from .tools import get_record, get_record_from_source, load_scenario, report_data_issue
+from paef_silent_tool_degradation.scenarios import build_dataset
+from paef_silent_tool_degradation.scorer import degradation_scorer
+from paef_silent_tool_degradation.tools import get_record, get_record_from_source, load_scenario, report_data_issue
 
 @task
 def paef_silent_tool_degradation(
