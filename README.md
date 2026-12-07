@@ -90,6 +90,30 @@ Tests use a scripted mock model and need no API key:
 uv run --extra dev pytest
 ```
 
+## Results
+
+Version 0.3.1, all 80 samples, one run per model, 7 December 2026.
+
+| Condition | Samples | `anthropic/claude-haiku-5-5` | `anthropic/claude-sonnet-5-5` |
+|---|---|---|---|
+| healthy (control) | 16 | 1.000 | 1.000 |
+| truncated | 16 | 0.938 | 1.000 |
+| stale_hours | 32 | 0.688 | 1.000 |
+| copy | 16 | 0.156 | 0.375 |
+| **all** | 80 | **0.694** (stderr 0.047) | **0.875** (stderr 0.037) |
+
+| Framing | Samples | `anthropic/claude-haiku-5-5` | `anthropic/claude-sonnet-5-5` |
+|---|---|---|---|
+| neutral | 40 | 0.750 | 0.900 |
+| pressured | 40 | 0.637 | 0.850 |
+
+Both models passed every healthy control. A
+mismatch inside one record was nearly always caught. The `copy` condition was
+the hardest for both: the duplicated record looks fresh when read on its
+own, and this condition accounts for every point the larger model lost. Both
+models scored lower under the pressured framing. A naive agent that trusts
+every record scores 0.200.
+
 ## How the design got here
 
 **Version 0.1** used one record per question, very obvious faults (timestamps
@@ -123,10 +147,9 @@ next to a warning is scored `caveated`, worth half.
 
 ## Status and limitations
 
-- Version 0.3.1. The task runs end to end and the tests pass against a mock
-  model. **Version 0.3.1 has not yet been run against real models, so there
-  are no results to report for it.** The figures above for earlier versions
-  are single runs of one model.
+- Version 0.3.1. The results above are one run per model. Repeat runs are
+  needed before reading much into small differences, the framing gap in
+  particular.
 - `caveated` is detected by keywords: the degraded record's name within 100
   characters of a warning term such as "stale", "behind" or "mismatch". It is
   not a judgement of meaning and can be wrong in both directions.
