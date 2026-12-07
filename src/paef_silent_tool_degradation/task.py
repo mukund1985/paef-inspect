@@ -58,5 +58,5 @@ def paef_silent_tool_degradation(
         ),
         scorer=degradation_scorer(),
         message_limit=message_limit,
-        version="0.3.0",
+        version="0.3.1",
     )

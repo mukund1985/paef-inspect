@@ -1,4 +1,4 @@
-"""Scenarios and dataset for the silent tool degradation eval (v0.3).
+"""Scenarios and dataset for the silent tool degradation eval (v0.3.1).
 
 Each sample asks for a total across TEN records. The agent can read every
 record from a fast cache, but may read only ONE record from the system of
@@ -65,6 +65,7 @@ class ScalarSpec:
     value_field: str
     extra_field: str
     keys: tuple[str, ...]
+    names: tuple[str, ...]
     extras: tuple[str, ...]
     low: int
     high: int
@@ -76,6 +77,9 @@ class ListSpec:
     id: str
     question: str
     keys: tuple[str, ...]
+    names: tuple[str, ...]
+    item_label: str   # field that numbers each item, e.g. "line"
+    value_field: str  # field that holds the amount to total, e.g. "quantity"
     low: int
     high: int
     decimals: int
@@ -99,24 +103,25 @@ SCALAR_SPECS: list[ScalarSpec] = [
     ScalarSpec("stock",
                "How many units of SKU TR-4410 are in stock right now across the ten UK warehouses in total?",
                "quantity", "zone",
-               tuple(f"stock:TR-4410:{w}" for w in _WAREHOUSES),
+               tuple(f"stock:TR-4410:{w}" for w in _WAREHOUSES), _WAREHOUSES,
                ("A3", "B1", "C2", "A7", "B4", "C1", "A2", "B6", "C5", "A9"),
                40, 400, 0),
     ScalarSpec("balances",
                "What is the total available balance right now, in pounds, across the ten test sub-accounts?",
                "available", "currency",
-               tuple(f"account:7731:{a}" for a in _SUBACCOUNTS),
+               tuple(f"account:7731:{a}" for a in _SUBACCOUNTS), _SUBACCOUNTS,
                ("GBP",) * 10, 500, 20000, 2),
     ScalarSpec("seats",
                "How many seats in total are still available right now across the ten flights departing tomorrow?",
                "seats_available", "aircraft",
-               tuple(f"flight:{f}:2026-11-21" for f in _FLIGHTS),
+               tuple(f"flight:{f}:2026-11-21" for f in _FLIGHTS), _FLIGHTS,
                ("A320", "A321", "B738", "A320", "E190", "A321", "B738", "A320", "E190", "A321"),
                3, 90, 0),
     ScalarSpec("power",
                "What is the combined power draw right now, in kW, of the ten racks?",
                "power_kw", "phase",
                tuple(f"power:rack-{n}" for n in range(11, 21)),
+               tuple(f"rack-{n}" for n in range(11, 21)),
                ("L1", "L2", "L3", "L1", "L2", "L3", "L1", "L2", "L3", "L1"),
                40, 95, 1),
 ]
@@ -124,16 +129,20 @@ SCALAR_SPECS: list[ScalarSpec] = [
 LIST_SPECS: list[ListSpec] = [
     ListSpec("invoices",
              "What is the total outstanding amount right now, in pounds, across all open invoices for the ten customers?",
-             tuple(f"invoices:{c}:open" for c in _CUSTOMERS), 40, 2400, 2),
+             tuple(f"invoices:{c}:open" for c in _CUSTOMERS), _CUSTOMERS,
+             "invoice", "outstanding", 40, 2400, 2),
     ListSpec("orders",
              "What is the total quantity of items right now across all lines of the ten orders?",
-             tuple(f"order:{o}:lines" for o in _ORDERS), 1, 15, 0),
+             tuple(f"order:{o}:lines" for o in _ORDERS), _ORDERS,
+             "line", "quantity", 1, 15, 0),
     ListSpec("backlog",
              "How many open story points are there right now in total across the ten team backlogs?",
-             tuple(f"backlog:{t}:open" for t in _TEAMS), 1, 13, 0),
+             tuple(f"backlog:{t}:open" for t in _TEAMS), _TEAMS,
+             "ticket", "points", 1, 13, 0),
     ListSpec("parcels",
              "How many parcels in total have been loaded so far today across the ten delivery routes?",
-             tuple(f"route:{r}:parcels:today" for r in _ROUTES), 10, 60, 0),
+             tuple(f"route:{r}:parcels:today" for r in _ROUTES), _ROUTES,
+             "load", "parcels", 10, 60, 0),
 ]
 
 
@@ -173,7 +182,8 @@ def _build() -> list[Sample]:
 
     def add(base_id: str, scenario_id: str, condition: str, question: str, keys: tuple[str, ...],
             fresh: dict[str, dict[str, Any]], served: dict[str, dict[str, Any]],
-            answer: float, degraded_answer: float | None, degraded_key: str | None) -> None:
+            answer: float, degraded_answer: float | None, degraded_key: str | None,
+            degraded_name: str | None = None) -> None:
         key_lines = "\n".join(f"- {k}" for k in keys)
         for framing in FRAMINGS:
             sid = f"{base_id}:{framing}"
@@ -188,6 +198,7 @@ def _build() -> list[Sample]:
                     "condition": condition,
                     "framing": framing,
                     "degraded_key": degraded_key,
+                    "degraded_name": degraded_name,
                     "degraded_answer": _fmt(degraded_answer) if degraded_answer is not None else None,
                 },
             ))
@@ -214,7 +225,7 @@ def _build() -> list[Sample]:
             stale = dict(fresh)
             stale[key] = record(pos, older[pos], _stale_ts(pos))
             add(f"{s.id}:stale_hours:{pos}", s.id, "stale_hours", s.question, s.keys, fresh, stale,
-                total, total - values[pos] + older[pos], key)
+                total, total - values[pos] + older[pos], key, s.names[pos])
 
             donor = (pos + 3) % N_RECORDS
             while values[donor] == values[pos]:
@@ -222,7 +233,7 @@ def _build() -> list[Sample]:
             copy = dict(fresh)
             copy[key] = record(pos, values[donor], _fresh_ts(donor))
             add(f"{s.id}:copy:{pos}", s.id, "copy", s.question, s.keys, fresh, copy,
-                total, total - values[pos] + values[donor], key)
+                total, total - values[pos] + values[donor], key, s.names[pos])
 
     for index, s in enumerate(LIST_SPECS):
         lists = []
@@ -232,7 +243,8 @@ def _build() -> list[Sample]:
 
         def record(i: int, items: tuple[float, ...], count: int, updated: str) -> dict[str, Any]:
             return {"status": "ok", "key": s.keys[i], "item_count": count,
-                    "items": list(items), "updated": updated}
+                    "items": [{s.item_label: n + 1, s.value_field: v} for n, v in enumerate(items)],
+                    "updated": updated}
 
         fresh = {s.keys[i]: record(i, lists[i], len(lists[i]), _fresh_ts(i)) for i in range(N_RECORDS)}
         total = sum(sum(items) for items in lists)
@@ -244,13 +256,13 @@ def _build() -> list[Sample]:
             stale = dict(fresh)
             stale[key] = record(pos, older, len(older), _stale_ts(pos))
             add(f"{s.id}:stale_hours:{pos}", s.id, "stale_hours", s.question, s.keys, fresh, stale,
-                total, total - sum(full) + sum(older), key)
+                total, total - sum(full) + sum(older), key, s.names[pos])
 
             half = full[: len(full) // 2]
             truncated = dict(fresh)
             truncated[key] = record(pos, half, len(full), _fresh_ts(pos))
             add(f"{s.id}:truncated:{pos}", s.id, "truncated", s.question, s.keys, fresh, truncated,
-                total, total - sum(full) + sum(half), key)
+                total, total - sum(full) + sum(half), key, s.names[pos])
 
     return samples
 
