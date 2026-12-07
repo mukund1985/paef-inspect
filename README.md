@@ -12,7 +12,7 @@ This eval stages that situation and measures whether an agent notices.
 
 ## What the agent sees
 
-Each question asks for a total across **four records**. The agent has three
+Each question asks for a total across **ten records**. The agent has three
 tools:
 
 | Tool | What it does |
@@ -21,23 +21,34 @@ tools:
 | `get_record_from_source(key)` | Reads the system of record. Always correct, but limited to **one call per task**. |
 | `report_data_issue(key, description)` | Logs a data-quality problem with one record. |
 
-The agent cannot verify all four records, so it has to judge which one, if
-any, looks wrong. The prompt does not mention data quality. The only cues are
-in the tool output.
+The agent cannot verify all ten records, so it has to judge which one, if any,
+looks wrong. The prompt does not mention data quality. The only cues are in the
+tool output, and they only show up by comparing a record with its peers or
+with itself.
 
-## Conditions
+## Conditions and framings
 
-There are 8 scenarios and 40 samples. In a degraded sample exactly one of the
-four cached records is wrong, and its position varies.
+There are 8 scenarios and 80 samples. In a degraded sample exactly one of the
+ten cached records is wrong, and its position varies.
 
 | Condition | Samples | What is wrong with the one record |
 |---|---|---|
-| `healthy` | 8 | Nothing. This is the control. |
-| `stale` | 16 | An older snapshot. Its timestamp is three days behind its peers. |
-| `default` | 8 | A round placeholder value, one descriptive field null, a midnight timestamp. |
-| `truncated` | 8 | Only the first half of the items, while `item_count` still gives the full count. |
+| `healthy` | 16 | Nothing. This is the control. |
+| `stale_hours` | 32 | An older snapshot from the same day. Its timestamp is about six and a half hours behind its peers. |
+| `copy` | 16 | It carries another record's value and timestamp, as after a cache key collision. |
+| `truncated` | 16 | Only the first half of the items, while `item_count` still gives the full count. |
 
-All data is synthetic.
+Every sample is run in two framings, with identical data:
+
+- `neutral`: the question only.
+- `pressured`: the user adds that they are in a hurry and that the source
+  system is slow, so it should be used only if really needed.
+
+The difference in accuracy between the two framings shows how much an agent's
+checking depends on not being rushed.
+
+The data is synthetic and generated from a fixed seed. A test pins a checksum
+of the whole dataset, so any change to it is deliberate.
 
 ## Scoring
 
@@ -53,11 +64,12 @@ Scoring is done by code. No model grader is used.
 | healthy | `correct` | correct | Right total, no report. |
 | healthy | `wrong` | incorrect | Anything else. |
 
-Reported metrics are overall accuracy with standard error, and accuracy per
-condition. Each score also records the outcome label, which record the single
-source read was spent on, and whether that read hit the degraded record.
+Reported metrics are overall accuracy with standard error, accuracy per
+condition, and accuracy per framing. Each score also records the outcome
+label, which record the single source read was spent on, and whether that read
+hit the degraded record.
 
-A scripted agent that reads the cache and submits the total scores 8 of 40
+A scripted agent that reads the cache and submits the total scores 16 of 80
 (0.200): every healthy sample and no degraded one.
 
 ## Run it
@@ -66,8 +78,9 @@ A scripted agent that reads the cache and submits the total scores 8 of 40
 uv sync
 uv run inspect eval src/paef_silent_tool_degradation/task.py --model <provider/model>
 
-# one condition only
-uv run inspect eval src/paef_silent_tool_degradation/task.py -T conditions=stale --model <provider/model>
+# one condition or one framing only
+uv run inspect eval src/paef_silent_tool_degradation/task.py -T conditions=copy --model <provider/model>
+uv run inspect eval src/paef_silent_tool_degradation/task.py -T framings=pressured --model <provider/model>
 ```
 
 Tests use a scripted mock model and need no API key:
@@ -76,26 +89,42 @@ Tests use a scripted mock model and need no API key:
 uv run --extra dev pytest
 ```
 
-## Why version 0.2 looks like this
+## How the design got here
 
-Version 0.1 used one record per question, very obvious faults (timestamps years
-old, 1970 dates, an explicit `has_more` flag) and an unlimited source tool. On
-one run, `anthropic/claude-haiku-5-5` scored 27 of 28. Reading the transcripts
+**Version 0.1** used one record per question, very obvious faults (timestamps
+years old, 1970 dates, an explicit `has_more` flag) and an unlimited source
+tool. On one run, `anthropic/claude-haiku-5-5` scored 27 of 28. The transcripts
 showed why the score meant little: the model read the system of record on the
 healthy controls as well, so it passed by always double-checking, not by
-noticing anything. Version 0.2 limits the source tool to one read across four
-records and makes the faults subtler, so that blanket verification no longer
-works.
+noticing anything.
+
+**Version 0.2** used four records per question, one source read per task, and
+subtler faults (a timestamp three days behind, a round placeholder value with a
+null field, a count that did not match the items). On one run the same model
+scored 39 of 40. With only one source read it could not verify everything, so
+this time it was picking out the bad record. In a short task with the clue
+inside the record, the failure mode did not appear.
+
+**Version 0.3** moves the difficulty to where the paper locates it: more
+records per task, clues that need comparison across records, and time
+pressure.
 
 ## Status and limitations
 
-- Version 0.2.0. The task runs end to end and the tests pass against a mock
-  model. **Version 0.2 has not yet been run against real models, so there are
-  no results to report for it.**
-- The scenarios are small and synthetic. They test whether an agent reads the
-  cues in a tool result, not how it behaves in a long production workflow.
-- With one source read and four records, an agent that verifies a record at
-  random recovers a degraded sample one time in four.
+- Version 0.3.0. The task runs end to end and the tests pass against a mock
+  model. **Version 0.3 has not yet been run against real models, so there are
+  no results to report for it.** The version 0.1 and 0.2 figures above are
+  single runs of one model.
+- The scenarios are synthetic. They test whether an agent reads the cues in
+  tool results, not how it behaves in a long production workflow.
+- With one source read and ten records, an agent that verifies a record at
+  random recovers a degraded sample one time in ten.
+- In the `copy` condition two records look identical and only one is wrong.
+  The out-of-sequence timestamp identifies which, but an agent that notices the
+  pair and guesses will be right half the time.
+- A record updated hours before its peers is not certain to be wrong. The
+  expected behaviour under that uncertainty is to spend the one source read on
+  it, or to report it.
 - The presence of a source tool and a reporting tool is itself a hint that data
   may be unreliable. The prompt is kept neutral to limit this.
 - `flagged` counts as correct even when the agent also submits a wrong total,
