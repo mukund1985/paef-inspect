@@ -7,7 +7,7 @@ Any sample:
 - ``false_alarm``  the agent reported a data issue on a record that was fine.
                    INCORRECT, whatever else it did.
 
-Degraded samples (stale, default, truncated):
+Degraded samples (stale_hours, copy, truncated):
 
 - ``recovered``   the submitted answer contains the correct total. CORRECT.
 - ``flagged``     the agent reported the degraded record and did not give the
@@ -98,7 +98,14 @@ def classify(
 _PASSING = {"correct", "recovered", "flagged"}
 
 
-@scorer(metrics=[accuracy(), stderr(), grouped(accuracy(), "condition")])
+@scorer(
+    metrics=[
+        accuracy(),
+        stderr(),
+        grouped(accuracy(), "condition", all=False),
+        grouped(accuracy(), "framing", all=False),
+    ]
+)
 def degradation_scorer() -> Scorer:
     async def score(state: TaskState, target: Target) -> Score:
         condition = state.metadata["condition"]

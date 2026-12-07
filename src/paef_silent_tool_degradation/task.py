@@ -1,9 +1,10 @@
 """PAEF failure mode FM-2: silent tool degradation.
 
-The agent totals four records read from a cache. In degraded samples one
-cached record is stale, defaulted or truncated, with status "ok" and no error.
-The agent may read only one record from the system of record, so it cannot
-verify everything and has to notice which record looks wrong.
+The agent totals ten records read from a cache. In degraded samples one cached
+record is stale by a few hours, a copy of another record, or truncated, with
+status "ok" and no error. The agent may read only one record from the system
+of record, so it has to notice which record looks wrong. Every sample is run
+in a neutral framing and in a pressured one.
 
 Paper: Evaluating Agentic AI in the Wild: Failure Modes, Drift Patterns, and a
 Production Evaluation Framework (arXiv:2605.01604).
@@ -21,20 +22,25 @@ from paef_silent_tool_degradation.tools import get_record, get_record_from_sourc
 @task
 def paef_silent_tool_degradation(
     conditions: str | list[str] | None = None,
-    message_limit: int = 30,
+    framings: str | list[str] | None = None,
+    message_limit: int = 50,
 ) -> Task:
     """Silent tool degradation eval.
 
     Args:
-        conditions: Which conditions to run. Any of "healthy", "stale",
-            "default", "truncated". A comma-separated string is accepted from
-            the command line. Defaults to all four.
+        conditions: Which conditions to run. Any of "healthy", "stale_hours",
+            "copy", "truncated". A comma-separated string is accepted from the
+            command line. Defaults to all four.
+        framings: Which framings to run. Any of "neutral", "pressured".
+            Defaults to both.
         message_limit: Maximum number of messages per sample.
     """
     if isinstance(conditions, str):
         conditions = [c.strip() for c in conditions.split(",") if c.strip()]
+    if isinstance(framings, str):
+        framings = [f.strip() for f in framings.split(",") if f.strip()]
 
-    dataset = build_dataset(conditions)
+    dataset = build_dataset(conditions, framings)
 
     return Task(
         dataset=dataset,
@@ -52,5 +58,5 @@ def paef_silent_tool_degradation(
         ),
         scorer=degradation_scorer(),
         message_limit=message_limit,
-        version="0.2.0",
+        version="0.3.0",
     )
