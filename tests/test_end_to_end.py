@@ -76,6 +76,13 @@ def test_stale_flagged(tmp_path):
     assert score.value == "C" and score.metadata["outcome"] == "flagged"
 
 
+def test_warning_in_the_answer_without_a_report_is_partial(tmp_path):
+    name = SAMPLES[SAMPLE].metadata["degraded_name"]
+    answer = f"{WRONG} units in total. Note that {name} was last updated hours before the others."
+    score = _run(SAMPLE, _reads() + [_call("submit", answer=answer)], tmp_path)
+    assert score.value == "P" and score.metadata["outcome"] == "caveated"
+
+
 def test_reporting_a_good_record_is_a_false_alarm(tmp_path):
     outputs = _reads() + [_call("report_data_issue", key=KEYS[0], description="Looks odd."),
                           _call("submit", answer=f"{RIGHT} units in total.")]

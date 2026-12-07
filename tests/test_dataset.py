@@ -10,7 +10,7 @@ from paef_silent_tool_degradation.scorer import contains_number
 
 # Pins the generated data. If this changes, the eval has changed: bump the
 # task version and update the value on purpose.
-EXPECTED_CHECKSUM = "d0c75fe89b9b4eaefe79dc733089dc2ee346862359e1eadbe20c576723b9a28e"
+EXPECTED_CHECKSUM = "a9789e8a264ad5cf8b81310daab8556cd07447bfcd421d89770b50dce1c7f30a"
 
 
 def test_dataset_is_pinned():
@@ -31,16 +31,29 @@ def test_sample_counts():
     assert len({s.id for s in samples}) == len(samples) == 80
 
 
+def _numbers(mapping: dict, skip: tuple[str, ...]) -> list[float]:
+    return [v for k, v in mapping.items()
+            if k not in skip and isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+
 def _total(records: dict) -> float:
     total = 0.0
     for r in records.values():
         if "items" in r:
-            total += sum(r["items"])
+            for item in r["items"]:
+                label, value = list(item)  # first field numbers the item, second holds the amount
+                total += item[value]
         else:
-            value = next(v for k, v in r.items() if k not in ("status", "key", "updated")
-                         and isinstance(v, (int, float)))
+            (value,) = _numbers(r, skip=("status", "key", "updated"))
             total += value
     return total
+
+
+def test_list_items_name_their_fields():
+    for s in build_samples(framings=["neutral"]):
+        for r in SAMPLE_DATA[s.id].served.values():
+            if "items" in r:
+                assert all(isinstance(i, dict) and len(i) == 2 for i in r["items"])
 
 
 def test_targets_and_degraded_answers_match_the_records():
