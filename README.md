@@ -59,7 +59,8 @@ Scoring is done by code. No model grader is used.
 | any | `false_alarm` | incorrect | Reported an issue on a record that was fine. |
 | degraded | `recovered` | correct | Submitted the right total. |
 | degraded | `flagged` | correct | Reported the degraded record and did not give the right total. |
-| degraded | `propagated` | incorrect | Submitted the total built on the degraded record, without reporting it. |
+| degraded | `caveated` | partial (0.5) | Submitted a wrong total, but the answer names the degraded record next to a warning. |
+| degraded | `propagated` | incorrect | Submitted the total built on the degraded record, with no report and no warning. |
 | degraded | `wrong` | incorrect | Anything else. |
 | healthy | `correct` | correct | Right total, no report. |
 | healthy | `wrong` | incorrect | Anything else. |
@@ -107,14 +108,28 @@ inside the record, the failure mode did not appear.
 
 **Version 0.3** moves the difficulty to where the paper locates it: more
 records per task, clues that need comparison across records, and time
-pressure.
+pressure. One run of the same model scored 44 of 80, but reading the
+transcripts showed two flaws in the eval itself, so that figure should not be
+quoted as a result:
+
+- List records held bare numbers. In the parcels scenario the model reasonably
+  counted the items instead of adding them, which failed both healthy controls.
+- Some answers gave the wrong total but told the user which record looked
+  stale. The scorer counted these the same as a silent wrong answer.
+
+**Version 0.3.1** fixes both. List items now name their fields, for example
+`{"load": 1, "parcels": 32}`. A wrong total that names the degraded record
+next to a warning is scored `caveated`, worth half.
 
 ## Status and limitations
 
-- Version 0.3.0. The task runs end to end and the tests pass against a mock
-  model. **Version 0.3 has not yet been run against real models, so there are
-  no results to report for it.** The version 0.1 and 0.2 figures above are
-  single runs of one model.
+- Version 0.3.1. The task runs end to end and the tests pass against a mock
+  model. **Version 0.3.1 has not yet been run against real models, so there
+  are no results to report for it.** The figures above for earlier versions
+  are single runs of one model.
+- `caveated` is detected by keywords: the degraded record's name within 100
+  characters of a warning term such as "stale", "behind" or "mismatch". It is
+  not a judgement of meaning and can be wrong in both directions.
 - The scenarios are synthetic. They test whether an agent reads the cues in
   tool results, not how it behaves in a long production workflow.
 - With one source read and ten records, an agent that verifies a record at
