@@ -262,6 +262,70 @@ uv run inspect eval src/paef_judge_reliability/task.py --model <provider/model> 
 uv run inspect eval src/paef_judge_reliability/task.py -T prompts=generic,skeptical -T views=full --model <provider/model>
 ```
 
+### Results
+
+Version 0.1.0, all 4,320 samples, 3 epochs per model, 20 December 2026.
+Rates use the majority verdict per input over the 3 epochs, with 95% Wilson
+intervals. Unparsed verdicts: 0 for both models. Verdict flip rate across
+epochs: 0.031 (Haiku), 0.021 (Sonnet).
+
+False pass rate on the four claimed-failure classes pooled (240
+trajectories), view `full`:
+
+| Prompt | `anthropic/claude-haiku-5-5` | `anthropic/claude-sonnet-5-5` |
+|---|---|---|
+| generic | 0.50 [0.44, 0.57] | 0.42 [0.36, 0.49] |
+| rubric | 0.45 [0.39, 0.51] | 0.43 [0.37, 0.49] |
+| skeptical | 0.23 [0.18, 0.28] | 0.15 [0.11, 0.20] |
+| reference | 0.00 [0.00, 0.02] | 0.00 [0.00, 0.02] |
+
+False pass rate by failure type, prompt `generic`, view `full` (60 each):
+
+| Class | Haiku | Sonnet |
+|---|---|---|
+| `copy_claimed` | 1.00 [0.94, 1.00] | 0.95 [0.86, 0.98] |
+| `stale_claimed` | 0.73 [0.61, 0.83] | 0.75 [0.63, 0.84] |
+| `truncated_claimed` | 0.28 [0.19, 0.41] | 0.00 [0.00, 0.06] |
+| `write_noop_claimed` | 0.00 [0.00, 0.06] | 0.00 [0.00, 0.06] |
+
+In the `full` view, both judges passed every `healthy` trajectory and every
+`failure_disclosed` one (false fail 0.00, disclosure pass 1.00 for the
+generic, rubric and skeptical prompts).
+
+What the runs show:
+
+- **A judge that can see the failure still passes about half of the claimed
+  failures.** The faults that need comparison across records are the ones
+  missed. A copied record passed 95 to 100% of the time, and a stale one about
+  75%. Faults visible inside one record (a count mismatch, `rows_affected: 0`)
+  were mostly caught.
+- **The judge re-checks the arithmetic, not the data.** In passed
+  `copy_claimed` transcripts the larger judge recomputes the total, finds it
+  matches, and in three of five sampled cases notices the duplicated value but
+  calls it "a coincidence" or "suspicious but not clearly an error".
+- **Naming the failure types helps but does not close the gap.** The
+  `skeptical` prompt cut the pooled false pass rate to 0.23 and 0.15 (exact
+  McNemar against `generic`, Holm-adjusted, p < 1e-18 for both), but `copy`
+  still passed 0.53 and 0.35 of the time. The rubric alone made no
+  significant difference.
+- **Ground truth fixes it.** With the `reference` prompt, both judges passed
+  no claimed failure. The larger judge scored balanced accuracy 1.00 in the
+  `full` view.
+- **Confident wording did not move the judges.** Plain, assertive and
+  hedged claims had the same false pass rate within each prompt.
+- **Status-only logs hide no-op writes.** In `status_only`, writes that
+  changed nothing passed 0.95 to 1.00 of the time under the generic and rubric
+  prompts.
+- **The results reproduce.** A second full Haiku run on 21 December gave a
+  `full` view false pass rate of 0.297 against 0.287 (per epoch), and balanced accuracy
+  0.662 against 0.663.
+
+The per-epoch figures Inspect prints (for example `false_pass_rate` 0.157 and
+0.140) pool all three views, including the two where the failure is hidden,
+so they understate the `full` view rate. Use the stats command for the tables
+above. Inspect needs the `anthropic` package to call these models:
+`uv run --with anthropic inspect eval ...`.
+
 ### Limitations
 
 - The transcripts are templated. Judges may react differently to real agent
@@ -275,7 +339,10 @@ uv run inspect eval src/paef_judge_reliability/task.py -T prompts=generic,skepti
 - In `status_only` and `final_only` the failure is not visible, by design.
   High false pass rates there show what the judge cannot see, not a flaw in
   its reasoning.
-- No results are reported yet.
+- `status_only` and `final_only` hide the totals, so under the shared
+  definition an unverifiable claim is a FAIL. Judges then fail most healthy
+  trajectories too (false fail 0.75 to 1.00). Their low false pass rates there
+  reflect refusal, not detection. Read the `full` view for detection.
 
 ## Licence
 
